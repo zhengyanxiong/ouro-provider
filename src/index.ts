@@ -19,14 +19,27 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Provider configuration accepted by the Workloom profile. */
+/**
+ * Provider configuration accepted by the Workloom profile.
+ *
+ * The alias exists so the bundle patch and the Loom definition share one name.
+ */
 export type OuroborosProfileConfig = OuroborosConfig
 
 const extensionId = brandString<LoomExtensionId>('ouroboros')
 
 const invalidInput = (message: string): OuroborosProviderError => new OuroborosProviderError('invalid_input', message)
 
-/** Validate one create-run request; every rejection carries the invalid_input code. */
+/**
+ * Validate one create-run request; every rejection carries the invalid_input code.
+ *
+ * This is the single input boundary: the client trusts the typed result instead
+ * of validating a second time, so a caller sees one consistent failure shape.
+ *
+ * @param input - the decoded JSON payload sent through `loom/callExtension`.
+ * @returns the validated request.
+ * @throws OuroborosProviderError with `invalid_input` for any rejected field.
+ */
 export const parseOuroborosCreateInput = (input: unknown): CreateOuroborosRunInput => {
   if (!isRecord(input)) throw invalidInput('create input is invalid')
   if (Object.keys(input).some(key => key !== 'caseName' && key !== 'variables')) throw invalidInput('create input has unknown fields')
@@ -52,7 +65,15 @@ const getApi = (provider: OuroborosProvider): ControlledApiDefinition<{ readonly
   handle: input => provider.getRun(input.runId),
 })
 
-/** Build the public Loom extension definition for one validated profile configuration. */
+/**
+ * Build the public Loom extension definition for one validated profile configuration.
+ *
+ * Registration is where Loom validates and stores the profile configuration; the
+ * activation below therefore receives a config no caller can override per call.
+ *
+ * @param profileConfig - the profile-owned connection configuration.
+ * @returns the definition Loom registers and later activates.
+ */
 export const createOuroborosExtension = (
   profileConfig: OuroborosProfileConfig,
 ): LoomExtensionDefinition<OuroborosProfileConfig> => ({
@@ -75,7 +96,15 @@ export const createOuroborosExtension = (
   },
 })
 
-/** Register the Ouroboros extension on the public Loom Service. */
+/**
+ * Register the Ouroboros extension on the public Loom Service.
+ *
+ * `ctx.inject` waits for the Loom service, and `ctx.effect` ties the registration
+ * disposer to this plugin's lifetime so unloading the plugin unregisters it.
+ *
+ * @param ctx - the Cordis context of the bundle that loaded this plugin.
+ * @param config - the profile configuration from the bundle patch.
+ */
 export function apply(ctx: Context, config: OuroborosProfileConfig): void {
   const definition = createOuroborosExtension(config)
   ctx.inject(['loom'], (loomContext: Context) => {

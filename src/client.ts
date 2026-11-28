@@ -4,7 +4,16 @@ import { OuroborosProviderError } from './contract.ts'
 import { isRecord } from './parse.ts'
 
 const RUN_STATUSES = new Set(['queued', 'running', 'passed', 'failed', 'cancelled', 'timed_out', 'exhausted', 'error'])
-/** Validate profile-owned Ouroboros connection settings. */
+/**
+ * Validate profile-owned Ouroboros connection settings.
+ *
+ * Validation happens once, when the profile configuration enters the provider;
+ * every later layer trusts the typed result.
+ *
+ * @param value - the profile configuration taken from the bundle patch.
+ * @returns the normalized configuration, with the trailing slash removed.
+ * @throws OuroborosProviderError with `invalid_config` when a field is unusable.
+ */
 export function validateOuroborosConfig(value: unknown): OuroborosConfig {
   if (!isRecord(value) || Object.keys(value).some(key => !['baseUrl', 'envId', 'username', 'passwordEnv', 'deadlineMs'].includes(key))) {
     throw new OuroborosProviderError('invalid_config', 'Ouroboros config has unknown fields')
@@ -17,7 +26,16 @@ export function validateOuroborosConfig(value: unknown): OuroborosConfig {
   return { baseUrl: value.baseUrl.replace(/\/$/, ''), envId: value.envId, username: value.username, passwordEnv: value.passwordEnv, deadlineMs: value.deadlineMs }
 }
 
-/** Validate and map one Ouroboros report into the Workloom run contract. */
+/**
+ * Validate and map one Ouroboros report into the Workloom run contract.
+ *
+ * The report is external data: shape, status vocabulary and case scope are all
+ * checked here, and nothing downstream re-validates them.
+ *
+ * @param value - the decoded `data` field of an Ouroboros run response.
+ * @returns the run in Workloom terms.
+ * @throws OuroborosProviderError with `remote_failed` when the report is malformed.
+ */
 export function parseOuroborosRun(value: unknown): OuroborosRun {
   if (!isRecord(value) || !isRecord(value.run)) throw new OuroborosProviderError('remote_failed', 'Ouroboros response is invalid')
   const run = value.run
@@ -29,9 +47,18 @@ export function parseOuroborosRun(value: unknown): OuroborosRun {
   return { runId: brandString<OuroborosRunId>(run.id), caseName: caseIds[0], status, variables: {}, ...(status === 'failed' ? { error: `Ouroboros run status: ${run.status}` } : {}) }
 }
 
-/** Create a cookie-session Ouroboros client with bounded requests. */
-export function createOuroborosClient(configInput: OuroborosConfig, fetcher: typeof fetch = fetch): OuroborosProvider {
-  const config = validateOuroborosConfig(configInput)
+/**
+ * Create a cookie-session Ouroboros client with bounded requests.
+ *
+ * Credentials are resolved per call from the named environment variable, so
+ * activation never needs the secret and a rotated value is picked up on the next
+ * call.
+ *
+ * @param config - profile configuration, already validated at the profile boundary.
+ * @param fetcher - HTTP implementation, injectable so tests never reach the network.
+ * @returns the provider operations the extension binds to its controlled APIs.
+ */
+export function createOuroborosClient(config: OuroborosConfig, fetcher: typeof fetch = fetch): OuroborosProvider {
   let cookie: string | undefined
   const request = async (path: string, init: RequestInit): Promise<unknown> => {
     const headers = new Headers(init.headers)
