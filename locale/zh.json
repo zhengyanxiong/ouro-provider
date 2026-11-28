@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ouroboros Provider",
+    "description": "将 Workloom 受控运行接入真实 Ouroboros Master。"
+  }
+}

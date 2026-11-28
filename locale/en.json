@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ouroboros Provider",
+    "description": "Connects Workloom controlled runs to a real Ouroboros Master."
+  }
+}

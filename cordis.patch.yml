@@ -1,0 +1,9 @@
+- insert:
+    - id: ouroboros-provider
+      name: '@deepseek-ai/ouro-provider'
+      config:
+        baseUrl: 'http://127.0.0.1:8000/api/v1'
+        envId: 'self_local'
+        username: 'admin'
+        passwordEnv: 'OURO_MASTER_PASSWORD'
+        deadlineMs: 10000

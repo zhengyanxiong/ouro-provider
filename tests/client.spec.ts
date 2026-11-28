@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { ControlledApiDefinition, ExtensionCapability, LoomExtensionContext } from 'dsh-workloom/extensions'
+import { LoomExtensionError } from 'dsh-workloom/extensions'
+import { createOuroborosClient, parseOuroborosRun, validateOuroborosConfig } from '../src/client.ts'
+import { OuroborosProviderError } from '../src/contract.ts'
+import { createOuroborosExtension, parseOuroborosCreateInput } from '../src/index.ts'
+import type { OuroborosProfileConfig } from '../src/index.ts'
+
+const config = {
+  baseUrl: 'http://127.0.0.1:8000/api/v1',
+  envId: 'self_local',
+  username: 'admin',
+  passwordEnv: 'OURO_TEST_PASSWORD',
+  deadlineMs: 5000,
+}
+
+const absentPasswordConfig: OuroborosProfileConfig = { ...config, passwordEnv: 'OURO_ABSENT_PASSWORD' }
+
+function activateWith(providerConfig: OuroborosProfileConfig) {
+  const definition = createOuroborosExtension(providerConfig)
+  const apis = new Map<string, (input: unknown) => Promise<unknown>>()
+  const context: LoomExtensionContext<OuroborosProfileConfig> = {
+    extensionId: definition.id,
+    config: providerConfig,
+    registerCapability: (_capability: ExtensionCapability) => () => {},
+    registerControlledApi<Input, Output>(api: ControlledApiDefinition<Input, Output>) {
+      apis.set(api.method, async (input: unknown) => api.handle(api.parse(input)))
+      return () => { apis.delete(api.method) }
+    },
+  }
+  return { definition, activation: definition.activate(context), apis }
+}
+
+describe('Ouroboros Provider', () => {
+  it('validates config and rejects unknown fields', () => {
+    expect(validateOuroborosConfig(config)).toEqual(config)
+    expect(() => validateOuroborosConfig({ ...config, extra: true })).toThrow()
+    expect(() => validateOuroborosConfig({ ...config, deadlineMs: 0 })).toThrow()
+  })
+
+  it('maps create input to the real Ouroboros run request', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { token: 'ignored' } }), { status: 200, headers: { 'set-cookie': 'session=secret; HttpOnly' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { run: { id: 'run_1', status: 'queued', scope: { case_ids: ['case_a'] } }, cases: [], plan: [], cleanup_failed_cases: [] } }), { status: 202 }))
+    const client = createOuroborosClient(config, fetcher)
+    await client.createRun({ caseName: 'case_a' })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls[1]?.[0]).toBe('http://127.0.0.1:8000/api/v1/runs')
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({ env_id: 'self_local', scope_type: 'cases', case_ids: ['case_a'] })
+  })
+
+  it('rejects unknown create fields before network execution', async () => {
+    expect(() => parseOuroborosCreateInput({ caseName: 'case_a', unexpected: true })).toThrow(/input/)
+  })
+  it('fails closed when variables are supplied', async () => {
+    const client = createOuroborosClient(config, vi.fn<typeof fetch>())
+    await expect(client.createRun({ caseName: 'case_a', variables: { env: 'test' } })).rejects.toThrow(/variables/)
+  })
+
+  it('activates without resolving the password environment', () => {
+    expect(process.env.OURO_ABSENT_PASSWORD).toBeUndefined()
+    const { definition, activation, apis } = activateWith(absentPasswordConfig)
+    expect(definition.profileConfig).toEqual(absentPasswordConfig)
+    expect([...apis.keys()].sort()).toEqual(['ouroboros.create-run', 'ouroboros.get-run'])
+    expect(activation.dispose).toBeTypeOf('function')
+  })
+
+  it('fails closed at call time when the password environment is unavailable', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+    const client = createOuroborosClient(absentPasswordConfig, fetcher)
+    await expect(client.createRun({ caseName: 'case_a' })).rejects.toThrow(/password/i)
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('names the missing password environment in the failure', async () => {
+    const client = createOuroborosClient(absentPasswordConfig, vi.fn<typeof fetch>())
+    await expect(client.createRun({ caseName: 'case_a' })).rejects.toThrow(/OURO_ABSENT_PASSWORD/)
+  })
+
+  it('declares provider failures as Loom extension failures with their own code', () => {
+    const failure = new OuroborosProviderError('run_not_found', 'Ouroboros run was not found')
+    expect(failure).toBeInstanceOf(LoomExtensionError)
+    expect(failure.code).toBe('run_not_found')
+  })
+
+  it('maps and validates a real report response', () => {
+    const run = parseOuroborosRun({
+      run: { id: 'run_1', status: 'passed', env_id: 'self_local', scope: { case_ids: ['case_a'] } },
+      cases: [], plan: [], cleanup_failed_cases: [],
+    })
+    expect(run).toMatchObject({ runId: 'run_1', caseName: 'case_a', status: 'passed', variables: {} })
+  })
+})

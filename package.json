@@ -1,0 +1,40 @@
+{
+  "name": "@deepseek-ai/ouro-provider",
+  "version": "0.1.0",
+  "description": "Ouroboros Provider extension for Workloom",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./contract": {
+      "types": "./lib/contract.d.ts",
+      "default": "./lib/contract.js"
+    }
+  },
+  "files": ["lib", "README.md", "cordis.patch.yml", "locale", "icon.svg"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.5",
+    "@deepseek-ai/dsh-brand": ">=0.2.1-rc.2 <0.3.0",
+    "dsh-workloom": ">=0.3.5 <0.4.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@deepseek-ai/dsh-brand": "file:../deepseek-harness/packages/util/brand",
+    "dsh-workloom": "file:../dsh-workloom",
+    "@types/node": "^22.20.1",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}
