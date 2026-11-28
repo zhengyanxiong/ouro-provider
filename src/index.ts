@@ -10,6 +10,7 @@ import type {
 } from 'dsh-workloom/extensions'
 import { createOuroborosClient, validateOuroborosConfig } from './client.ts'
 import type { CreateOuroborosRunInput, OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId } from './contract.ts'
+import { OuroborosProviderError } from './contract.ts'
 import { isRecord } from './parse.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -23,19 +24,19 @@ export type OuroborosProfileConfig = OuroborosConfig
 
 const extensionId = brandString<LoomExtensionId>('ouroboros')
 
+const invalidInput = (message: string): OuroborosProviderError => new OuroborosProviderError('invalid_input', message)
+
+/** Validate one create-run request; every rejection carries the invalid_input code. */
 export const parseOuroborosCreateInput = (input: unknown): CreateOuroborosRunInput => {
-  if (!isRecord(input) || typeof input.caseName !== 'string' || Object.keys(input).some(key => key !== 'caseName' && key !== 'variables')) throw new Error('create input is invalid')
-  if (input.variables !== undefined && !isRecord(input.variables)) throw new Error('create input is invalid')
-  const variables = input.variables
-  if (variables !== undefined && Object.values(variables).some(value => typeof value !== 'string')) throw new Error('create input is invalid')
-  const stringVariables: Record<string, string> | undefined = variables === undefined
-    ? undefined
-    : Object.fromEntries(Object.entries(variables).map(([key, value]) => [key, String(value)]))
-  return { caseName: input.caseName, ...(stringVariables === undefined ? {} : { variables: stringVariables }) }
+  if (!isRecord(input)) throw invalidInput('create input is invalid')
+  if (Object.keys(input).some(key => key !== 'caseName' && key !== 'variables')) throw invalidInput('create input has unknown fields')
+  if (typeof input.caseName !== 'string' || input.caseName.length === 0 || input.caseName.length > 200) throw invalidInput('caseName is invalid')
+  if (input.variables !== undefined) throw invalidInput('variables are not supported by Ouroboros runs')
+  return { caseName: input.caseName }
 }
 
 const parseGetInput = (input: unknown): { readonly runId: OuroborosRunId } => {
-  if (!isRecord(input) || typeof input.runId !== 'string') throw new Error('get input is invalid')
+  if (!isRecord(input) || typeof input.runId !== 'string' || input.runId.length === 0) throw invalidInput('get input is invalid')
   return { runId: brandString<OuroborosRunId>(input.runId) }
 }
 

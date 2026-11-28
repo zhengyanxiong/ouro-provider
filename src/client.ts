@@ -1,11 +1,9 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { CreateOuroborosRunInput, OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId, OuroborosRunStatus } from './contract.ts'
+import type { OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId, OuroborosRunStatus } from './contract.ts'
 import { OuroborosProviderError } from './contract.ts'
 import { isRecord } from './parse.ts'
 
 const RUN_STATUSES = new Set(['queued', 'running', 'passed', 'failed', 'cancelled', 'timed_out', 'exhausted', 'error'])
-const invalid = (message: string): OuroborosProviderError => new OuroborosProviderError('invalid_input', message)
-
 /** Validate profile-owned Ouroboros connection settings. */
 export function validateOuroborosConfig(value: unknown): OuroborosConfig {
   if (!isRecord(value) || Object.keys(value).some(key => !['baseUrl', 'envId', 'username', 'passwordEnv', 'deadlineMs'].includes(key))) {
@@ -17,12 +15,6 @@ export function validateOuroborosConfig(value: unknown): OuroborosConfig {
   if (typeof value.passwordEnv !== 'string' || value.passwordEnv.length === 0 || !/^[A-Z_][A-Z0-9_]*$/.test(value.passwordEnv)) throw new OuroborosProviderError('invalid_config', 'passwordEnv is invalid')
   if (typeof value.deadlineMs !== 'number' || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs < 100 || value.deadlineMs > 300_000) throw new OuroborosProviderError('invalid_config', 'deadlineMs is invalid')
   return { baseUrl: value.baseUrl.replace(/\/$/, ''), envId: value.envId, username: value.username, passwordEnv: value.passwordEnv, deadlineMs: value.deadlineMs }
-}
-
-function parseInput(input: CreateOuroborosRunInput): void {
-  if (Object.keys(input).some(key => key !== 'caseName' && key !== 'variables')) throw invalid('create input has unknown fields')
-  if (input.caseName.length === 0 || input.caseName.length > 200) throw invalid('caseName is invalid')
-  if (input.variables !== undefined && Object.keys(input.variables).length > 0) throw invalid('variables are not supported by Ouroboros runs')
 }
 
 /** Validate and map one Ouroboros report into the Workloom run contract. */
@@ -67,7 +59,6 @@ export function createOuroborosClient(configInput: OuroborosConfig, fetcher: typ
   }
   return {
     async createRun(input) {
-      parseInput(input)
       await login()
       const body = await request('/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ env_id: config.envId, scope_type: 'cases', case_ids: [input.caseName] }) })
       if (!isRecord(body) || !('data' in body)) throw new OuroborosProviderError('remote_failed', 'Ouroboros create response is invalid')

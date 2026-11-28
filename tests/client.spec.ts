@@ -54,9 +54,25 @@ describe('Ouroboros Provider', () => {
   it('rejects unknown create fields before network execution', async () => {
     expect(() => parseOuroborosCreateInput({ caseName: 'case_a', unexpected: true })).toThrow(/input/)
   })
-  it('fails closed when variables are supplied', async () => {
-    const client = createOuroborosClient(config, vi.fn<typeof fetch>())
-    await expect(client.createRun({ caseName: 'case_a', variables: { env: 'test' } })).rejects.toThrow(/variables/)
+
+  it('rejects an empty case name as typed invalid input', () => {
+    expect(() => parseOuroborosCreateInput({ caseName: '' })).toThrow()
+    expect(() => parseOuroborosCreateInput({ caseName: '' })).toThrowError(
+      expect.objectContaining({ code: 'invalid_input' }),
+    )
+  })
+
+  it('rejects unsupported variables at the extension boundary', () => {
+    expect(() => parseOuroborosCreateInput({ caseName: 'case_a', variables: { env: 'test' } })).toThrow(/variables/)
+    expect(() => parseOuroborosCreateInput({ caseName: 'case_a', variables: { env: 'test' } })).toThrowError(
+      expect.objectContaining({ code: 'invalid_input' }),
+    )
+  })
+
+  it('fails closed when variables are supplied through the registered API', async () => {
+    const { apis } = activateWith(config)
+    const create = apis.get('ouroboros.create-run')
+    await expect(create?.({ caseName: 'case_a', variables: { env: 'test' } })).rejects.toThrow(/variables/)
   })
 
   it('activates without resolving the password environment', () => {
