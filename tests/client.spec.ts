@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ControlledApiDefinition, ExtensionCapability, LoomExtensionContext } from 'dsh-workloom/extensions'
 import { LoomExtensionError } from 'dsh-workloom/extensions'
 import { createOuroborosClient, parseOuroborosRun, validateOuroborosConfig } from '../src/client.ts'
 import { OuroborosProviderError } from '../src/contract.ts'
+import type { OuroborosRunId } from '../src/contract.ts'
 import { createOuroborosExtension, parseOuroborosCreateInput } from '../src/index.ts'
 import type { OuroborosProfileConfig } from '../src/index.ts'
 
@@ -89,5 +91,40 @@ describe('Ouroboros Provider', () => {
       cases: [], plan: [], cleanup_failed_cases: [],
     })
     expect(run).toMatchObject({ runId: 'run_1', caseName: 'case_a', status: 'passed', variables: {} })
+  })
+
+  it('reads one run report over a session cookie', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { token: 'ignored' } }), { status: 200, headers: { 'set-cookie': 'session=secret; HttpOnly' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { run: { id: 'run_9', status: 'passed', scope: { case_ids: ['case_a'] } } } }), { status: 200 }))
+    const client = createOuroborosClient(config, fetcher)
+    await expect(client.getRun(brandString<OuroborosRunId>('run_9'))).resolves.toMatchObject({ runId: 'run_9', status: 'passed' })
+    expect(fetcher.mock.calls[1]?.[0]).toBe('http://127.0.0.1:8000/api/v1/runs/run_9')
+  })
+
+  it('reports an authentication failure with its own code', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
+    const client = createOuroborosClient(config, fetcher)
+    await expect(client.createRun({ caseName: 'case_a' })).rejects.toMatchObject({ code: 'authentication_failed' })
+  })
+
+  it('reports a missing run with its own code', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { token: 'ignored' } }), { status: 200, headers: { 'set-cookie': 'session=secret' } }))
+      .mockResolvedValueOnce(new Response('', { status: 404 }))
+    const client = createOuroborosClient(config, fetcher)
+    await expect(client.getRun(brandString<OuroborosRunId>('run_missing'))).rejects.toMatchObject({ code: 'run_not_found' })
+  })
+
+  it('reports an exceeded deadline with its own code', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new DOMException('deadline', 'TimeoutError'))
+    const client = createOuroborosClient(config, fetcher)
+    await expect(client.createRun({ caseName: 'case_a' })).rejects.toMatchObject({ code: 'deadline_exceeded' })
+  })
+
+  it('reports a transport failure with its own code', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('connect ECONNREFUSED'))
+    const client = createOuroborosClient(config, fetcher)
+    await expect(client.createRun({ caseName: 'case_a' })).rejects.toMatchObject({ code: 'remote_failed' })
   })
 })

@@ -1,9 +1,9 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CreateOuroborosRunInput, OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId, OuroborosRunStatus } from './contract.ts'
 import { OuroborosProviderError } from './contract.ts'
+import { isRecord } from './parse.ts'
 
 const RUN_STATUSES = new Set(['queued', 'running', 'passed', 'failed', 'cancelled', 'timed_out', 'exhausted', 'error'])
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const invalid = (message: string): OuroborosProviderError => new OuroborosProviderError('invalid_input', message)
 
 /** Validate profile-owned Ouroboros connection settings. */
@@ -37,10 +37,6 @@ export function parseOuroborosRun(value: unknown): OuroborosRun {
   return { runId: brandString<OuroborosRunId>(run.id), caseName: caseIds[0], status, variables: {}, ...(status === 'failed' ? { error: `Ouroboros run status: ${run.status}` } : {}) }
 }
 
-function deadlineSignal(deadlineMs: number): AbortSignal {
-  return AbortSignal.timeout(deadlineMs)
-}
-
 /** Create a cookie-session Ouroboros client with bounded requests. */
 export function createOuroborosClient(configInput: OuroborosConfig, fetcher: typeof fetch = fetch): OuroborosProvider {
   const config = validateOuroborosConfig(configInput)
@@ -50,7 +46,7 @@ export function createOuroborosClient(configInput: OuroborosConfig, fetcher: typ
     headers.set('accept', 'application/json')
     if (cookie !== undefined) headers.set('cookie', cookie)
     let response: Response
-    try { response = await fetcher(`${config.baseUrl}${path}`, { ...init, headers, signal: deadlineSignal(config.deadlineMs) }) } catch (error) {
+    try { response = await fetcher(`${config.baseUrl}${path}`, { ...init, headers, signal: AbortSignal.timeout(config.deadlineMs) }) } catch (error) {
       if (error instanceof DOMException && error.name === 'TimeoutError') throw new OuroborosProviderError('deadline_exceeded', 'Ouroboros request exceeded its deadline')
       throw new OuroborosProviderError('remote_failed', 'Ouroboros request failed')
     }

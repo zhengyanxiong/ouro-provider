@@ -9,7 +9,8 @@ import type {
   LoomExtensionRegistrar,
 } from 'dsh-workloom/extensions'
 import { createOuroborosClient, validateOuroborosConfig } from './client.ts'
-import type { CreateOuroborosRunInput, OuroborosConfig, OuroborosRun, OuroborosRunId } from './contract.ts'
+import type { CreateOuroborosRunInput, OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId } from './contract.ts'
+import { isRecord } from './parse.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -21,9 +22,6 @@ declare module '@deepseek-ai/cordis' {
 export type OuroborosProfileConfig = OuroborosConfig
 
 const extensionId = brandString<LoomExtensionId>('ouroboros')
-const capability = <T extends ExtensionCapability>(value: T): T => value
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export const parseOuroborosCreateInput = (input: unknown): CreateOuroborosRunInput => {
   if (!isRecord(input) || typeof input.caseName !== 'string' || Object.keys(input).some(key => key !== 'caseName' && key !== 'variables')) throw new Error('create input is invalid')
@@ -41,17 +39,17 @@ const parseGetInput = (input: unknown): { readonly runId: OuroborosRunId } => {
   return { runId: brandString<OuroborosRunId>(input.runId) }
 }
 
-const createApi: ControlledApiDefinition<CreateOuroborosRunInput, OuroborosRun> = {
+const createApi = (provider: OuroborosProvider): ControlledApiDefinition<CreateOuroborosRunInput, OuroborosRun> => ({
   method: 'ouroboros.create-run',
   parse: parseOuroborosCreateInput,
-  handle: input => { throw new Error(`Provider not bound: ${input.caseName}`) },
-}
+  handle: input => provider.createRun(input),
+})
 
-const getApi: ControlledApiDefinition<{ readonly runId: OuroborosRunId }, OuroborosRun> = {
+const getApi = (provider: OuroborosProvider): ControlledApiDefinition<{ readonly runId: OuroborosRunId }, OuroborosRun> => ({
   method: 'ouroboros.get-run',
   parse: parseGetInput,
-  handle: input => { throw new Error(`Provider not bound: ${input.runId}`) },
-}
+  handle: input => provider.getRun(input.runId),
+})
 
 /** Build the public Loom extension definition for one validated profile configuration. */
 export const createOuroborosExtension = (
@@ -63,13 +61,16 @@ export const createOuroborosExtension = (
   validateProfileConfig: validateOuroborosConfig,
   activate(context: LoomExtensionContext<OuroborosProfileConfig>) {
     const provider = createOuroborosClient(context.config)
-    const createDisposer = context.registerControlledApi({ ...createApi, handle: input => provider.createRun(input) })
-    const getDisposer = context.registerControlledApi({ ...getApi, handle: input => provider.getRun(input.runId) })
-    const capabilities = [
-      context.registerCapability(capability({ kind: 'api', extensionId, method: 'ouroboros.create-run' })),
-      context.registerCapability(capability({ kind: 'api', extensionId, method: 'ouroboros.get-run' })),
+    const createDefinition = createApi(provider)
+    const getDefinition = getApi(provider)
+    const createDisposer = context.registerControlledApi(createDefinition)
+    const getDisposer = context.registerControlledApi(getDefinition)
+    const capabilities: readonly ExtensionCapability[] = [
+      { kind: 'api', extensionId, method: createDefinition.method },
+      { kind: 'api', extensionId, method: getDefinition.method },
     ]
-    return { dispose: () => { getDisposer(); createDisposer(); for (const dispose of capabilities.reverse()) dispose() } }
+    const capabilityDisposers = capabilities.map(entry => context.registerCapability(entry))
+    return { dispose: () => { getDisposer(); createDisposer(); for (const dispose of capabilityDisposers.reverse()) dispose() } }
   },
 })
 
