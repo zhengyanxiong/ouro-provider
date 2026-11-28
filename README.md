@@ -24,6 +24,14 @@ stored in the profile configuration, logs, errors, or test snapshots.
 Non-empty `variables` are rejected because the verified Ouroboros `/runs` request
 has no variables field. Task requests cannot override connection or credentials.
 
+## Failure codes
+
+Failures are `OuroborosProviderError`, which extends the Loom extension error, so
+Loom forwards the code instead of collapsing every failure into invalid input:
+`invalid_config`, `invalid_input`, `authentication_failed`, `run_not_found`,
+`remote_failed`, `deadline_exceeded`. A missing password names the environment
+variable it looked for, without revealing any secret.
+
 ## Known limitations
 
 The current Workloom controlled API contract does not pass trusted session/task
