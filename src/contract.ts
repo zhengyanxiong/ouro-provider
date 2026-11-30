@@ -207,7 +207,7 @@ export class OuroborosProviderError extends LoomExtensionError {
  */
 export interface OuroborosProvider {
   createRun(input: CreateOuroborosRunInput): Promise<OuroborosRun>
-  getRun(runId: OuroborosRunId): Promise<OuroborosRun>
+  getRun(runId: OuroborosRunId): Promise<OuroborosRun & Pick<OuroborosRunSummary, 'externalRef' | 'triggeredBy'>>
   listRuns(limit: number, externalRef?: string): Promise<readonly OuroborosRunSummary[]>
   getRunReport(runId: OuroborosRunId): Promise<OuroborosRunReport>
 }

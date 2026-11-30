@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+beforeEach(() => {
+  vi.stubEnv('OURO_TEST_PASSWORD', 'synthetic-test-secret')
+  vi.stubEnv('OURO_ABSENT_PASSWORD', undefined)
+})
+afterEach(() => vi.unstubAllEnvs())
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ControlledApiDefinition, ExtensionCapability, LoomExtensionCaller, LoomExtensionContext, LoomSessionId, LoomTaskId } from 'dsh-workloom/extensions'
 import { LoomExtensionError } from 'dsh-workloom/extensions'
@@ -381,22 +387,40 @@ describe('Ouroboros Provider', () => {
         status: 'queued',
         variables: {},
       }),
-      getRun: async runId => ({ runId, caseName: 'case_a', status: 'passed', variables: {} }),
+      getRun: async runId => ({ ...all.find(run => run.runId === runId), runId, caseName: 'case_a', status: 'passed', variables: {} }),
       listRuns: async (_limit, externalRef) => externalRef === undefined
         ? all
         : all.filter(run => run.externalRef === externalRef),
       getRunReport: async runId => ({
-        summary: summary(runId),
+        summary: all.find(run => run.runId === runId) ?? summary(runId, 'admin', 'loom:task_1'),
         cases: [],
         environment: { id: 'self_local', name: '本地' },
       }),
     }
+    const reads = vi.spyOn(fakeProvider, 'listRuns')
     const mine = activateWith(config, CALLER, () => fakeProvider)
+    await expect(mine.apis.get('ouroboros.get-report')?.({ runId: 'archived' })).resolves.toMatchObject({ summary: { runId: 'archived' } })
+    expect(reads).not.toHaveBeenCalled()
+    await expect(mine.apis.get('ouroboros.get-run')?.({ runId: 'run_other_task' })).rejects.toMatchObject({ code: 'run_not_found' })
+    await expect(mine.apis.get('ouroboros.get-run')?.({ runId: 'run_cli' })).resolves.toMatchObject({ caseName: 'case_a' })
+    await mine.apis.get('ouroboros.list-runs')?.({ onlyTask: true })
+    expect(reads).toHaveBeenCalledTimes(1)
     await mine.apis.get('ouroboros.create-run')?.({ caseName: 'case_a' })
     expect(await mine.apis.get('ouroboros.list-runs')?.({ limit: 20 }))
       .toEqual([summary('run_task', 'admin', 'loom:task_1'), summary('run_mine'), summary('run_cli', 'admin')])
     expect(await mine.apis.get('ouroboros.list-runs')?.({ limit: 20, onlyTask: true }))
       .toEqual([summary('run_task', 'admin', 'loom:task_1'), summary('run_mine')])
+    const newest = { ...summary('run_new', 'admin'), startedAt: '2026-12-01T00:00:00Z' }
+    all.unshift(newest)
+    expect(await mine.apis.get('ouroboros.list-runs')?.({ limit: 1 })).toEqual([newest])
+    all.shift()
+    const mineIndex = all.findIndex(run => run.runId === 'run_mine')
+    all[mineIndex] = summary('run_mine', 'admin', 'loom:other')
+    for (const method of ['ouroboros.get-run', 'ouroboros.get-report']) {
+      await expect(mine.apis.get(method)?.({ runId: 'run_mine' })).rejects.toMatchObject({ code: 'run_not_found' })
+    }
+    expect(await mine.apis.get('ouroboros.list-runs')?.({ onlyTask: true })).toEqual([summary('run_task', 'admin', 'loom:task_1')])
+    all[mineIndex] = summary('run_mine')
     expect(await mine.apis.get('ouroboros.task-ref')?.({})).toEqual({ ref: 'loom:task_1' })
 
     const other = activateWith(config, {

@@ -2,7 +2,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId, OuroborosRunStatus } from './contract.ts'
 import { OuroborosProviderError } from './contract.ts'
 import { isRecord } from './parse.ts'
-import { parseRunReport, parseRunSummaries } from './report.ts'
+import { parseRunReport, parseRunSummaries, runAttribution } from './report.ts'
 
 const RUN_STATUSES = new Set(['queued', 'running', 'passed', 'failed', 'cancelled', 'timed_out', 'exhausted', 'error'])
 /**
@@ -132,8 +132,8 @@ export function createOuroborosClient(config: OuroborosConfig, fetcher: typeof f
     },
     async getRun(runId) {
       const body = await withSession(() => request(`/runs/${encodeURIComponent(runId)}`, { method: 'GET' }))
-      if (!isRecord(body) || !('data' in body)) throw new OuroborosProviderError('remote_failed', 'Ouroboros get response is invalid')
-      return parseOuroborosRun(body.data)
+      if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.run)) throw new OuroborosProviderError('remote_failed', 'Ouroboros get response is invalid')
+      return { ...parseOuroborosRun(body.data), ...runAttribution(body.data.run) }
     },
     async listRuns(limit, externalRef) {
       const path = externalRef === undefined ? '/runs' : `/runs?external_ref=${encodeURIComponent(externalRef)}`

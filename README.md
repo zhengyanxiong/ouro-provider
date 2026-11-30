@@ -38,6 +38,9 @@ echoes but never interprets).
 - `ouroboros.list-runs` reads `?external_ref=loom:<taskId>` first and merges the
   unclaimed history of the same Ouroboros user only when the caller asks for it
   (`onlyTask: false`, the tab's 全部 switch).
+- `ouroboros.get-run` and `ouroboros.get-report` verify the ownership fields on the
+  requested detail itself; neither needs a list request or a recent-history window.
+  A reference to a different task always wins over session memory or matching username.
 - `ouroboros.task-ref` returns `{ ref: "loom:<taskId>" }` so a producer outside the
   extension — the `ouroboros-case-author` skill, or `ouro_agent.py run` from a shell —
   can stamp the same value with `--external-ref` without knowing Loom internals.
@@ -63,8 +66,16 @@ variable it looked for, without revealing any secret.
 
 ## Development
 
+The required `dsh-workloom` peer must implement the caller-aware extension contract
+(`handle(input, caller)`, tested against Workloom commit `3257eec` or a compatible
+successor). The package version alone does not identify this unreleased contract.
+For development and CI, install dependencies in both repositories, then select
+an explicit Workloom source checkout; neither repository needs a particular parent
+directory. Only the real-Host integration test loads the host implementation.
+
 ```powershell
-pnpm install
+pnpm install --frozen-lockfile
+node scripts/link-workloom.mjs <path-to-workloom-checkout>
 pnpm run typecheck
 pnpm test
 pnpm run build

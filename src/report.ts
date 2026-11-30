@@ -56,6 +56,13 @@ function readText(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
+/** Only a missing or null reference is unclaimed; every string is opaque. */
+export function runAttribution(run: Record<string, unknown>): Pick<OuroborosRunSummary, 'externalRef' | 'triggeredBy'> {
+  const ref = run.external_ref
+  if (ref != null && typeof ref !== 'string') throw new OuroborosProviderError('remote_failed', 'Invalid Ouroboros external reference')
+  return { externalRef: ref ?? undefined, triggeredBy: readText(run.triggered_by) }
+}
+
 /**
  * Read an optional count from external data.
  *
@@ -95,8 +102,7 @@ function summaryOf(run: Record<string, unknown>): OuroborosRunSummary {
     status: mapRunStatus(run.status),
     remoteStatus: readText(run.status),
     envName: readText(run.env_name) ?? '',
-    triggeredBy: readText(run.triggered_by),
-    externalRef: readText(run.external_ref),
+    ...runAttribution(run),
     startedAt: readText(run.started_at) ?? '',
     finishedAt: readText(run.finished_at),
     durationMs: readCount(run.duration_ms),

@@ -1,7 +1,7 @@
 lockfileVersion: '9.0'
 
 settings:
-  autoInstallPeers: true
+  autoInstallPeers: false
   excludeLinksFromLockfile: false
 
 importers:
@@ -20,9 +20,6 @@ importers:
       '@types/react':
         specifier: ~18.3.1
         version: 18.3.31
-      dsh-workloom:
-        specifier: link:../dsh-workloom
-        version: link:../dsh-workloom
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -34,7 +31,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.27.7))
+        version: 4.1.12(@types/node@22.20.5)(esbuild@0.27.7)
 
 packages:
 
@@ -966,7 +963,6 @@ packages:
       '@vitest/ui': 4.1.12
       happy-dom: '*'
       jsdom: '*'
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -1681,7 +1677,7 @@ snapshots:
       esbuild: 0.27.7
       fsevents: 2.3.3
 
-  vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.27.7)):
+  vitest@4.1.12(@types/node@22.20.5)(esbuild@0.27.7):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@8.3.8(@types/node@22.20.5)(esbuild@0.27.7))
@@ -1706,7 +1702,18 @@ snapshots:
     optionalDependencies:
       '@types/node': 22.20.5
     transitivePeerDependencies:
+      - '@vitejs/devtools'
+      - esbuild
+      - jiti
+      - less
       - msw
+      - sass
+      - sass-embedded
+      - stylus
+      - sugarss
+      - terser
+      - tsx
+      - yaml
 
   why-is-node-running@2.3.0:
     dependencies:

@@ -1,0 +1,4 @@
+# The caller-aware Workloom peer comes from the integrator, not the registry.
+autoInstallPeers: false
+allowBuilds:
+  esbuild: false

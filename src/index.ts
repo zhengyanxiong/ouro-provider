@@ -91,6 +91,7 @@ const parseListInput = (input: unknown): ListOuroborosRunsInput => {
  */
 interface SessionRuns {
   remember(sessionId: string, runId: string): void
+  hasRuns(sessionId: string): boolean
   owns(sessionId: string, runId: string): boolean
 }
 
@@ -107,6 +108,7 @@ const createSessionRuns = (): SessionRuns => {
       owned.add(runId)
       runs.set(sessionId, owned)
     },
+    hasRuns: sessionId => runs.has(sessionId),
     owns(sessionId, runId) {
       return runs.get(sessionId)?.has(runId) ?? false
     },
@@ -123,38 +125,31 @@ const createApi = (provider: OuroborosProvider, runs: SessionRuns): ControlledAp
   },
 })
 
-const getApi = (provider: OuroborosProvider): ControlledApiDefinition<{ readonly runId: OuroborosRunId }, OuroborosRun> => ({
-  method: 'ouroboros.get-run',
-  parse: parseGetInput,
-  handle: input => provider.getRun(input.runId),
-})
-
-/** The owning reference every run of one Loom Task is stamped with. */
+type Caller = { readonly sessionId: string; readonly taskId: string }
+type Attribution = Pick<OuroborosRunSummary, 'runId' | 'externalRef' | 'triggeredBy'>
 const scopeOf = (taskId: string): string => `loom:${taskId}`
 
-/**
- * Whether the Session may see one run.
- *
- * A run stamped with this Task's reference belongs to the Task wherever it was
- * started. A run the extension started stays visible while its ledger entry
- * lives. An unclaimed run is visible when the same Ouroboros user started it,
- * because the CLI and REST paths cannot stamp a reference.
- *
- * @param runs - the ledger of extension-started runs.
- * @param identity - the configured Ouroboros user.
- * @param caller - the calling Session and the Task it is bound to.
- * @param summary - the candidate run.
- * @returns true when the tab may show the run.
- */
-const visibleTo = (
-  runs: SessionRuns,
-  identity: string,
-  caller: { readonly sessionId: string; readonly taskId: string },
-  summary: OuroborosRunSummary,
-): boolean =>
-  summary.externalRef === scopeOf(caller.taskId)
-  || runs.owns(caller.sessionId, summary.runId)
-  || (summary.externalRef === undefined && summary.triggeredBy === identity)
+/** A persisted reference wins over session memory and same-account history. */
+const visibleTo = (runs: SessionRuns, identity: string, caller: Caller, run: Attribution, onlyTask = false): boolean =>
+  run.externalRef !== undefined ? run.externalRef === scopeOf(caller.taskId)
+    : runs.owns(caller.sessionId, run.runId) || (!onlyTask && run.triggeredBy === identity)
+
+function requireVisible(id: OuroborosRunId, run: Attribution, runs: SessionRuns, identity: string, caller: Caller): void {
+  if (run.runId !== id || !visibleTo(runs, identity, caller, run)) {
+    throw new OuroborosProviderError('run_not_found', 'Ouroboros run was not found')
+  }
+}
+
+const getApi = (provider: OuroborosProvider, runs: SessionRuns, identity: string): ControlledApiDefinition<{ readonly runId: OuroborosRunId }, OuroborosRun> => ({
+  method: 'ouroboros.get-run',
+  parse: parseGetInput,
+  async handle({ runId }, caller) {
+    const run = await provider.getRun(runId)
+    requireVisible(runId, run, runs, identity, caller)
+    const { externalRef: _ref, triggeredBy: _user, ...result } = run
+    return result
+  },
+})
 
 const listApi = (
   provider: OuroborosProvider,
@@ -167,38 +162,29 @@ const listApi = (
     const limit = input.limit ?? 20
     const [attributed, recent] = await Promise.all([
       provider.listRuns(limit, scopeOf(caller.taskId)),
-      provider.listRuns(limit),
+      input.onlyTask && !runs.hasRuns(caller.sessionId) ? [] : provider.listRuns(limit),
     ])
     const visible = new Map<string, OuroborosRunSummary>()
     for (const run of [...attributed, ...recent]) {
-      if (visible.size >= limit) break
-      const own = runs.owns(caller.sessionId, run.runId) || run.externalRef === scopeOf(caller.taskId)
-      if (input.onlyTask === true ? own : visibleTo(runs, identity, caller, run)) visible.set(run.runId, run)
+      if (visibleTo(runs, identity, caller, run, input.onlyTask)) visible.set(run.runId, run)
     }
-    return [...visible.values()]
+    const time = (run: OuroborosRunSummary): number => {
+      const value = Date.parse(run.startedAt)
+      return Number.isFinite(value) ? value : -Infinity
+    }
+    return [...visible.values()].sort((a, b) => time(b) - time(a) || 0).slice(0, limit)
   },
 })
 
 const reportApi = (
-  provider: OuroborosProvider,
-  runs: SessionRuns,
-  identity: string,
+  provider: OuroborosProvider, runs: SessionRuns, identity: string,
 ): ControlledApiDefinition<{ readonly runId: OuroborosRunId }, OuroborosRunReport> => ({
   method: 'ouroboros.get-report',
   parse: parseGetInput,
-  async handle(input, caller) {
-    if (!runs.owns(caller.sessionId, input.runId)) {
-      // Both lists answer in one round trip each, so asking them together keeps the
-      // panel from paying their latency one after another; the checks stay ordered.
-      const [attributed, recent] = await Promise.all([
-        provider.listRuns(50, scopeOf(caller.taskId)),
-        provider.listRuns(50),
-      ])
-      const visible = attributed.some(run => run.runId === input.runId)
-        || recent.some(run => run.runId === input.runId && visibleTo(runs, identity, caller, run))
-      if (!visible) throw new OuroborosProviderError('run_not_found', 'Ouroboros run is not part of this session')
-    }
-    return provider.getRunReport(input.runId)
+  async handle({ runId }, caller) {
+    const report = await provider.getRunReport(runId)
+    requireVisible(runId, report.summary, runs, identity, caller)
+    return report
   },
 })
 
@@ -230,7 +216,7 @@ export const createOuroborosExtension = (
     const provider = createProvider(context.config)
     const runs = createSessionRuns()
     const createDefinition = createApi(provider, runs)
-    const getDefinition = getApi(provider)
+    const getDefinition = getApi(provider, runs, context.config.username)
     const listDefinition = listApi(provider, runs, context.config.username)
     const reportDefinition = reportApi(provider, runs, context.config.username)
     const refDefinition = taskRefApi()
