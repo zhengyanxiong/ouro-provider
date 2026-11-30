@@ -31,15 +31,28 @@ export interface OuroborosConfig {
 export interface CreateOuroborosRunInput {
   readonly caseName: string
   readonly variables?: Readonly<Record<string, string>> | undefined
+  /**
+   * Opaque owning reference stored on the run.
+   *
+   * Loom passes `loom:<taskId>`, so a run started here is attributed to the
+   * Task without a process-local ledger.
+   */
+  readonly externalRef?: string | undefined
+}
+
+/** The owning reference this Session's Task maps to. */
+export interface OuroborosTaskRef {
+  readonly ref: string
 }
 
 /**
  * Workloom-compatible run status.
  *
- * Ouroboros has more terminal states than Workloom models; every terminal state
- * other than `passed` maps to `failed` and keeps its original name in `error`.
+ * `unknown` covers a terminal Ouroboros state that is not a definitive answer
+ * (`cancelled`, `timed_out`, `exhausted`, `error`), and `not_run` a step or case
+ * that never executed. Neither may be read as a pass.
  */
-export type OuroborosRunStatus = 'queued' | 'running' | 'passed' | 'failed'
+export type OuroborosRunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'unknown' | 'not_run'
 
 /**
  * Workloom-compatible run result.
@@ -52,6 +65,107 @@ export interface OuroborosRun {
   readonly status: OuroborosRunStatus
   readonly variables: Readonly<Record<string, string>>
   readonly error?: string | undefined
+}
+
+/**
+ * One Ouroboros run as the execution history lists it.
+ *
+ * The counts come from the report itself, so the view never recomputes a
+ * summary the provider already published.
+ */
+export interface OuroborosRunSummary {
+  readonly runId: OuroborosRunId
+  readonly status: OuroborosRunStatus
+  /** The status Ouroboros itself reported, kept for the unknown-state panel. */
+  readonly remoteStatus?: string | undefined
+  readonly envName: string
+  /** Ouroboros user that started the run, whoever started it. */
+  readonly triggeredBy?: string | undefined
+  /** Owning reference stamped at creation; absent when nobody claimed the run. */
+  readonly externalRef?: string | undefined
+  readonly startedAt: string
+  readonly finishedAt?: string | undefined
+  readonly durationMs?: number | undefined
+  readonly caseNames: readonly string[]
+  readonly total: number
+  readonly passed: number
+  readonly failed: number
+  readonly cleanupFailed: number
+  readonly assertionTotal: number
+  readonly assertionPassed: number
+}
+
+/**
+ * One assertion evaluated inside an executed step.
+ */
+export interface OuroborosRunAssertion {
+  readonly expression: string
+  readonly status: 'passed' | 'failed'
+  readonly message?: string | undefined
+  readonly actual?: string | undefined
+}
+
+/**
+ * One executed step of a case, as the report renders it.
+ */
+export interface OuroborosRunStep {
+  readonly index: number
+  readonly name: string
+  readonly method: string
+  readonly path: string
+  readonly status: OuroborosRunStatus
+  readonly statusCode?: number | undefined
+  readonly durationMs?: number | undefined
+  readonly error?: string | undefined
+  readonly requestId?: string | undefined
+  readonly requestUrl?: string | undefined
+  readonly responsePreview?: string | undefined
+  readonly iterations: number
+  readonly assertions: readonly OuroborosRunAssertion[]
+}
+
+/**
+ * One executed case inside a run report.
+ */
+export interface OuroborosRunCase {
+  readonly caseId: string
+  readonly caseName: string
+  readonly status: OuroborosRunStatus
+  readonly remoteStatus?: string | undefined
+  readonly durationMs?: number | undefined
+  readonly error?: string | undefined
+  readonly cleanupStatus?: string | undefined
+  readonly assertionTotal: number
+  readonly assertionPassed: number
+  readonly steps: readonly OuroborosRunStep[]
+  readonly cleanup: readonly OuroborosRunStep[]
+}
+
+/**
+ * Everything the test view renders for one run.
+ */
+export interface OuroborosRunReport {
+  readonly summary: OuroborosRunSummary
+  readonly cases: readonly OuroborosRunCase[]
+  readonly environment: {
+    readonly id: string
+    readonly name: string
+    readonly baseUrl?: string | undefined
+  }
+}
+
+/**
+ * Input accepted by the Workloom list-runs API.
+ */
+export interface ListOuroborosRunsInput {
+  readonly limit?: number | undefined
+  /**
+   * Keep only runs stamped with this Task's reference.
+   *
+   * Defaults to false, so a caller that cannot stamp runs still sees the
+   * unclaimed history of its own Ouroboros user.
+   */
+  readonly onlyTask?: boolean | undefined
 }
 
 /**
@@ -94,4 +208,6 @@ export class OuroborosProviderError extends LoomExtensionError {
 export interface OuroborosProvider {
   createRun(input: CreateOuroborosRunInput): Promise<OuroborosRun>
   getRun(runId: OuroborosRunId): Promise<OuroborosRun>
+  listRuns(limit: number, externalRef?: string): Promise<readonly OuroborosRunSummary[]>
+  getRunReport(runId: OuroborosRunId): Promise<OuroborosRunReport>
 }

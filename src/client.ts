@@ -2,6 +2,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OuroborosConfig, OuroborosProvider, OuroborosRun, OuroborosRunId, OuroborosRunStatus } from './contract.ts'
 import { OuroborosProviderError } from './contract.ts'
 import { isRecord } from './parse.ts'
+import { parseRunReport, parseRunSummaries } from './report.ts'
 
 const RUN_STATUSES = new Set(['queued', 'running', 'passed', 'failed', 'cancelled', 'timed_out', 'exhausted', 'error'])
 /**
@@ -84,18 +85,62 @@ export function createOuroborosClient(config: OuroborosConfig, fetcher: typeof f
     if (password === undefined || password.length === 0) throw new OuroborosProviderError('invalid_config', `Ouroboros password environment is unavailable: ${config.passwordEnv}`)
     await request('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: config.username, password }) })
   }
+  /**
+   * Log in only when no session cookie is held.
+   *
+   * Logging in before every request costs a whole round trip, and the Tests tab
+   * pays it again for each selection. Concurrent callers share one attempt; the
+   * cookie is cleared only when the server rejects it.
+   */
+  let loginPending: Promise<void> | undefined
+  const ensureLogin = async (): Promise<void> => {
+    if (cookie !== undefined) return
+    if (loginPending === undefined) {
+      const pending = login()
+      loginPending = pending
+      void pending.then(
+        () => { if (loginPending === pending) loginPending = undefined },
+        () => { if (loginPending === pending) loginPending = undefined },
+      )
+    }
+    await loginPending
+  }
+  /**
+   * Run one authenticated call, retrying once with a fresh session.
+   *
+   * @param call - the request to send once the session exists.
+   * @returns the decoded response body.
+   */
+  const withSession = async (call: () => Promise<unknown>): Promise<unknown> => {
+    await ensureLogin()
+    try {
+      return await call()
+    } catch (error) {
+      if (!(error instanceof OuroborosProviderError) || error.code !== 'authentication_failed') throw error
+      cookie = undefined
+      await ensureLogin()
+      return await call()
+    }
+  }
   return {
     async createRun(input) {
-      await login()
-      const body = await request('/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ env_id: config.envId, scope_type: 'cases', case_ids: [input.caseName] }) })
+      const payload: Record<string, unknown> = { env_id: config.envId, scope_type: 'cases', case_ids: [input.caseName] }
+      if (input.externalRef !== undefined) payload.external_ref = input.externalRef
+      const body = await withSession(() => request('/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }))
       if (!isRecord(body) || !('data' in body)) throw new OuroborosProviderError('remote_failed', 'Ouroboros create response is invalid')
       return parseOuroborosRun(body.data)
     },
     async getRun(runId) {
-      await login()
-      const body = await request(`/runs/${encodeURIComponent(runId)}`, { method: 'GET' })
+      const body = await withSession(() => request(`/runs/${encodeURIComponent(runId)}`, { method: 'GET' }))
       if (!isRecord(body) || !('data' in body)) throw new OuroborosProviderError('remote_failed', 'Ouroboros get response is invalid')
       return parseOuroborosRun(body.data)
+    },
+    async listRuns(limit, externalRef) {
+      const path = externalRef === undefined ? '/runs' : `/runs?external_ref=${encodeURIComponent(externalRef)}`
+      return parseRunSummaries(await withSession(() => request(path, { method: 'GET' }))).slice(0, limit)
+    },
+    async getRunReport(runId) {
+      return parseRunReport(await withSession(() => request(`/runs/${encodeURIComponent(runId)}`, { method: 'GET' })))
     },
   }
 }
