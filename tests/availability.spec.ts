@@ -42,3 +42,14 @@ it('defaults to enabled when neither layer records a decision', async () => {
 it('rejects a session no task claims', async () => {
   await expect(resolveBinding(remoteWith(bound()), 'session_other', 'ouroboros')).rejects.toThrow('not bound')
 })
+
+it('does not dispatch reads when the current binding disables the extension', async () => {
+  let calls = 0
+  const remote: LoomRemoteFace = {
+    snapshot: async () => ({ ok: true, value: bound({ ouroboros: { enabled: false } }) }),
+    callExtension: async () => { calls++; return { ok: true, value: { value: '[]' } } },
+  }
+  const { createBridge } = await import('../src/client/dsh.ts')
+  await expect(createBridge(remote, 'session_a').listRuns(20, true)).rejects.toThrow('extension_disabled')
+  expect(calls).toBe(0)
+})

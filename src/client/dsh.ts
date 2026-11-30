@@ -117,6 +117,8 @@ function readSummary(value: unknown): OuroborosRunSummary | undefined {
     status: value.status as OuroborosRunSummary['status'],
     remoteStatus: typeof value.remoteStatus === 'string' ? value.remoteStatus : undefined,
     envName: typeof value.envName === 'string' ? value.envName : '',
+    externalRef: typeof value.externalRef === 'string' ? value.externalRef : undefined,
+    triggeredBy: typeof value.triggeredBy === 'string' ? value.triggeredBy : undefined,
     startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
     finishedAt: typeof value.finishedAt === 'string' ? value.finishedAt : undefined,
     durationMs: typeof value.durationMs === 'number' ? value.durationMs : undefined,
@@ -266,7 +268,7 @@ export async function resolveBinding(
   if (!snapshot.ok) throw new Error(`${snapshot.error.code}: ${snapshot.error.message}`)
   const task = (snapshot.value.tasks ?? []).find(entry =>
     (entry.attempts ?? []).some(attempt => attempt.sessionIds?.includes(sessionId) === true))
-  if (task?.id === undefined || task.id.length === 0) throw new Error('this session is not bound to a Loom task')
+  if (task?.id === undefined || task.id.length === 0) throw new Error('extension_binding_required: this session is not bound to a Loom task')
   const override = task.extensions?.[extensionId]?.enabled
   if (override !== undefined) return { taskId: task.id, availability: { enabled: override, source: 'task' } }
   const catalog = snapshot.value.extensions?.[extensionId]?.enabled
@@ -277,7 +279,7 @@ export async function resolveBinding(
 /** The data operations the view renders, bound to one Session. */
 export interface OuroborosBridge {
   /** Loom's availability decision for this Task, read before any extension call. */
-  availability(): Promise<ExtensionAvailability>
+  availability(fresh?: boolean): Promise<ExtensionAvailability>
   listRuns(limit: number, onlyTask: boolean): Promise<readonly OuroborosRunSummary[]>
   getReport(runId: string): Promise<OuroborosRunReport>
 }
@@ -310,8 +312,10 @@ export function createBridge(remote: LoomRemoteFace, sessionId: string): Ourobor
     return bound
   }
 
-  const call = async (method: string, input: unknown): Promise<string> => {
-    const task = (await binding()).taskId
+  const call = async (method: string, input: unknown, current?: Awaited<ReturnType<typeof binding>>): Promise<string> => {
+    const boundTask = current ?? await binding()
+    if (!boundTask.availability.enabled) throw new Error('extension_disabled: Ouroboros is disabled')
+    const task = boundTask.taskId
     const result = await remote.callExtension({
       sessionId,
       taskId: task,
@@ -321,14 +325,15 @@ export function createBridge(remote: LoomRemoteFace, sessionId: string): Ourobor
     })
     if (!result.ok) {
       // A rebound Session makes the cached Task wrong; the next call resolves it again.
-      bound = undefined
+      if (/extension_(binding_required|disabled)/.test(`${result.error.code}: ${result.error.message}`)) bound = undefined
       throw new Error(`${result.error.code}: ${result.error.message}`)
     }
     return result.value.value
   }
 
   return {
-    async availability() {
+    async availability(fresh = false) {
+      if (fresh) bound = undefined
       return (await binding()).availability
     },
     async listRuns(limit, onlyTask) {
@@ -338,18 +343,21 @@ export function createBridge(remote: LoomRemoteFace, sessionId: string): Ourobor
       // A finished run never changes; re-reading one on every selection costs a
       // round trip the tab cannot hide. A live run is always re-read, and a read
       // already in flight is shared so prefetch and selection cannot duplicate it.
-      const cached = reports.get(runId)
+      const current = await binding()
+      if (!current.availability.enabled) throw new Error('extension_disabled: Ouroboros is disabled')
+      const key = JSON.stringify([current.taskId, runId])
+      const cached = reports.get(key)
       if (cached !== undefined) return cached
-      const inflight = pending.get(runId)
+      const inflight = pending.get(key)
       if (inflight !== undefined) return inflight
-      const request = call('ouroboros.get-report', { runId })
+      const request = call('ouroboros.get-report', { runId }, current)
         .then(value => {
           const report = decodeReport(value)
-          if (report.summary.status !== 'queued' && report.summary.status !== 'running') reports.set(runId, report)
+          if (report.summary.status !== 'queued' && report.summary.status !== 'running') reports.set(key, report)
           return report
         })
-        .finally(() => { pending.delete(runId) })
-      pending.set(runId, request)
+        .finally(() => { pending.delete(key) })
+      pending.set(key, request)
       return request
     },
   }

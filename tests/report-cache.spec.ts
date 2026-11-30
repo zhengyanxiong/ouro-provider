@@ -59,6 +59,16 @@ it('shares one read between a prefetch and a selection of the same run', async (
   expect(calls.filter(method => method === 'ouroboros.get-report')).toHaveLength(1)
 })
 
+it('does not serve a cached report after the task disables the extension', async () => {
+  const { remote, calls } = remoteWith(report('passed'))
+  const bridge = createBridge(remote, 'session_a')
+  await bridge.getReport('run_1')
+  remote.snapshot = async () => ({ ok: true, value: { ...snapshot, extensions: { ouroboros: { enabled: false } } } })
+  await bridge.availability(true)
+  await expect(bridge.getReport('run_1')).rejects.toThrow('extension_disabled')
+  expect(calls).toHaveLength(1)
+})
+
 it('re-reads a run that is still running', async () => {
   const { remote, calls } = remoteWith(report('running'))
   const bridge = createBridge(remote, 'session_a')

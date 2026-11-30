@@ -7,12 +7,12 @@
  * comes from the user's content font setting and every other size is an `em`
  * step, so a changed font size reflows this view with the rest of the UI.
  */
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import type { OuroborosRunReport, OuroborosRunStatus, OuroborosRunStep, OuroborosRunSummary } from '../contract.ts'
-import { OUROBOROS_EXTENSION_ID } from '../extension-id.ts'
+import { createHistory } from './history.ts'
 import { createBridge } from './dsh.ts'
-import type { ExtensionAvailability, LoomRemoteFace } from './dsh.ts'
+import type { LoomRemoteFace } from './dsh.ts'
 import { statusKey } from './locales.ts'
 import type { OuroborosTranslate } from './locales.ts'
 
@@ -539,122 +539,32 @@ function completedReport(report: OuroborosRunReport, t: OuroborosTranslate): Rea
  */
 export function OuroborosView(props: OuroborosViewProps): ReactElement {
   const { remote, sessionId, t, subscribeCalled } = props
-  // The slot re-renders this entry with fresh props, and a Remote namespace read
-  // is not guaranteed to hand back the same object. Keying the bridge on the
-  // Session alone keeps one boundary per conversation tab: a new bridge per
-  // render would re-resolve the Task and re-call the extension on every pass.
   const remoteLatest = useRef(remote)
   remoteLatest.current = remote
-  const bridge = useMemo(() => createBridge(remoteLatest.current, sessionId), [sessionId])
-  const [runs, setRuns] = useState<readonly OuroborosRunSummary[] | undefined>(undefined)
-  const [selected, setSelected] = useState<string | undefined>(undefined)
-  const [report, setReport] = useState<OuroborosRunReport | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
+  const history = useMemo(() => createHistory(createBridge({
+    snapshot: () => remoteLatest.current.snapshot(),
+    callExtension: request => remoteLatest.current.callExtension(request),
+  }, sessionId)), [sessionId])
+  const state = useSyncExternalStore(history.subscribe, history.snapshot, history.snapshot)
+  const { scope, runs, selected, report, availability, reportPending } = state
+  const unbound = state.access === 'unbound'
+  const disabled = state.access === 'disabled'
+  const error = state.error === undefined ? undefined : `${t('view.failed')}: ${state.error}`
   const [query, setQuery] = useState('')
-  const [availability, setAvailability] = useState<ExtensionAvailability | undefined>(undefined)
-  const [unbound, setUnbound] = useState(false)
-  const [scope, setScope] = useState<'task' | 'all'>('task')
-  const [reportPending, setReportPending] = useState(false)
-
   useEffect(() => {
-    let live = true
-    void bridge.availability()
-      .then(next => {
-        if (!live) return
-        setAvailability(next)
-        // A refusal that raced with the switch stays out of the disabled panel.
-        if (next.enabled === false) setError(undefined)
-      })
-      .catch((cause: unknown) => {
-        if (live) setError(`${t('view.failed')}: ${String(cause instanceof Error ? cause.message : cause)}`)
-      })
-    return () => { live = false }
-  }, [bridge, t])
-
-  const enabled = availability?.enabled !== false
-
-  // A refusal is the only live signal that Loom turned the extension off, so
-  // re-read availability before deciding whether to report the failure.
-  const fail = useCallback(async (cause: unknown): Promise<void> => {
-    const text = String(cause instanceof Error ? cause.message : cause)
-    if (text.includes('extension_disabled')) {
-      try {
-        const next = await bridge.availability()
-        setAvailability(next)
-        if (next.enabled === false) return
-      } catch {
-        // Keep the original failure when availability cannot be read.
-      }
-    }
-    setError(`${t('view.failed')}: ${text}`)
-  }, [bridge, t])
-
-  const refresh = useCallback(async (): Promise<void> => {
-    setError(undefined)
-    try {
-      const next = await bridge.listRuns(20, scope === 'task')
-      setUnbound(false)
-      setRuns(next)
-      setSelected(current => current ?? next[0]?.runId)
-      // Reading a report costs about a second of host work, so start the first
-      // few now: by the time the pointer lands on one, it is already decoded.
-      for (const run of next.slice(0, 5)) void bridge.getReport(run.runId).catch(() => undefined)
-    } catch (cause) {
-      const text = String(cause instanceof Error ? cause.message : cause)
-      if (text.includes('extension_binding_required')) {
-        setUnbound(true)
-        setRuns([])
-        return
-      }
-      setRuns(current => current ?? [])
-      await fail(cause)
-    }
-  }, [bridge, fail, scope])
-
-  const refreshLatest = useRef(refresh)
-  refreshLatest.current = refresh
+    void history.refresh()
+    return history.invalidate
+  }, [history])
   useEffect(() => {
-    if (!enabled) return
-    void refreshLatest.current()
-    // Mount, enablement and the attribution scope only: a refresh failure
-    // re-renders the error banner, and re-running this effect on that render
-    // would call the extension again.
-  }, [enabled, scope])
-
-  // The Agent can start a run from the conversation, which never re-renders this
-  // view. Only a run-creating call changes the list: Loom announces extension
-  // calls, including this view's own reads, so any other method would feed back
-  // into another refresh. The interval is a safety net for missed events.
-  const latest = useRef({ refresh, subscribeCalled })
-  latest.current = { refresh, subscribeCalled }
-  useEffect(() => {
-    if (!enabled || unbound) return
-    let running = false
-    const reload = (): void => {
-      if (running) return
-      running = true
-      void latest.current.refresh().finally(() => { running = false })
-    }
-    const dispose = latest.current.subscribeCalled((calledSession, extensionId, method) => {
-      if (calledSession === sessionId && extensionId === OUROBOROS_EXTENSION_ID && method.endsWith('create-run')) reload()
+    if (state.access !== 'enabled') return
+    const dispose = subscribeCalled((caller, id, method) => {
+      history.onCalled(sessionId, caller, id, method)
     })
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-      reload()
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void history.refresh()
     }, 30000)
     return () => { dispose(); clearInterval(timer) }
-  }, [enabled, sessionId, unbound])
-
-  useEffect(() => {
-    if (selected === undefined) { setReport(undefined); return }
-    let live = true
-    setReportPending(true)
-    void bridge.getReport(selected)
-      .then(next => { if (live) setReport(next) })
-      .catch((cause: unknown) => { if (live) void fail(cause) })
-      .finally(() => { if (live) setReportPending(false) })
-    return () => { live = false }
-  }, [bridge, fail, selected])
+  }, [history, sessionId, subscribeCalled, state.access])
 
   const needle = query.trim().toLowerCase()
   const visible = (runs ?? []).filter(run => needle.length === 0
@@ -663,7 +573,7 @@ export function OuroborosView(props: OuroborosViewProps): ReactElement {
   const items = visible.map(run => createElement('button', {
     key: run.runId,
     type: 'button',
-    onClick: () => setSelected(run.runId),
+    onClick: () => void history.select(run.runId),
     style: {
       ...button,
       display: 'block',
@@ -697,7 +607,7 @@ export function OuroborosView(props: OuroborosViewProps): ReactElement {
     createElement('span', { style: { flex: 'none' } }, run.startedAt.slice(11, 16)))))
 
   const detail = report === undefined
-    ? message(t('view.empty.report'))
+    ? message(t(reportPending ? 'view.loading' : 'view.empty.report'))
     : createElement('div', null,
       createElement('header', { style: { display: 'flex', alignItems: 'center', gap: '0.55em', marginBottom: '0.3em' } },
         createElement('h3', { style: { margin: 0, fontSize: TEXT.heading, fontWeight: 500, lineHeight: 1.3 } },
@@ -726,17 +636,15 @@ export function OuroborosView(props: OuroborosViewProps): ReactElement {
               report.cases.map(entry => createElement('div', { key: entry.caseId, style: { marginTop: '0.6em' } },
                 entry.steps.map(step => stepBlock(step, t)))))))
 
-  const disabled = availability?.enabled === false
+
   // Runs are started by the Agent, which stamps the Task reference on the way in;
   // the tab reads them and never creates one itself.
-  const controls = disabled
-    ? []
-    : [
+  const controls = [
       createElement('button', {
         key: 'refresh',
         type: 'button',
         style: button,
-        onClick: () => void refresh(),
+        onClick: () => void history.refresh(),
       }, t('view.refresh')),
     ]
 
@@ -761,7 +669,7 @@ export function OuroborosView(props: OuroborosViewProps): ReactElement {
             ...(['task', 'all'] as const).map(next => createElement('button', {
               key: next,
               type: 'button',
-              onClick: () => setScope(next),
+              onClick: () => void history.setScope(next),
               style: {
                 ...button,
                 flex: 1,
