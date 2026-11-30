@@ -13,10 +13,24 @@
     "./contract": {
       "types": "./lib/contract.d.ts",
       "default": "./lib/contract.js"
-    }
+    },
+    "./client": "./lib/client.js"
   },
   "files": ["lib", "README.md", "cordis.patch.yml", "locale", "icon.svg"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-remotes",
+        "dsh-workloom"
+      ]
+    }
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.json",
@@ -33,6 +47,8 @@
     "@deepseek-ai/dsh-brand": "0.2.1-rc.2",
     "dsh-workloom": "link:../dsh-workloom",
     "@types/node": "^22.20.1",
+    "@types/react": "~18.3.1",
+    "react": "^18.3.1",
     "tsup": "^8.5.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
