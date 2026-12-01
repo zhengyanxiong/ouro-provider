@@ -480,6 +480,25 @@ function runMeta(run: OuroborosRunSummary, t: OuroborosTranslate): string {
 }
 
 /**
+ * Render a run's start time in the viewer's clock.
+ *
+ * Ouroboros reports `started_at` in UTC, so slicing `HH:MM` out of the string
+ * would read hours off for every viewer east or west of Greenwich. The day is
+ * prepended only when the run started before today, keeping same-day rows short.
+ *
+ * @param startedAt - the ISO-8601 timestamp a run summary carries.
+ * @param now - the reference instant; injectable so the shape stays testable.
+ * @returns the local clock, or the raw time when the value is unparseable.
+ */
+function clockOf(startedAt: string, now: Date = new Date()): string {
+  const at = new Date(startedAt)
+  if (Number.isNaN(at.getTime())) return startedAt.slice(11, 16)
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  if (at.toDateString() === now.toDateString()) return time
+  return `${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')} ${time}`
+}
+
+/**
  * Render the completed report: summary strip, business steps and cleanup.
  *
  * @param report - the decoded report.
@@ -604,7 +623,7 @@ export function OuroborosView(props: OuroborosViewProps): ReactElement {
     statusPill(run.status, t)),
   createElement('div', { style: { ...muted, fontSize: TEXT.micro, marginTop: '0.15em', display: 'flex', justifyContent: 'space-between', gap: '0.5em' } },
     createElement('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, runMeta(run, t)),
-    createElement('span', { style: { flex: 'none' } }, run.startedAt.slice(11, 16)))))
+    createElement('span', { style: { flex: 'none' } }, clockOf(run.startedAt)))))
 
   const detail = report === undefined
     ? message(t(reportPending ? 'view.loading' : 'view.empty.report'))
